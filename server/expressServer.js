@@ -9,6 +9,7 @@ const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const bodyParser = require('body-parser');
 const OpenApiValidator = require('express-openapi-validator');
+const jwt = require('jsonwebtoken');
 const logger = require('./logger');
 const config = require('./config');
 
@@ -46,16 +47,37 @@ class ExpressServer {
       res.status(200);
       res.json(req.query);
     });
+    fs.mkdirSync(config.FILE_UPLOAD_PATH, { recursive: true });
+    this.app.use('/files', express.static(config.FILE_UPLOAD_PATH));
     this.app.use(
       OpenApiValidator.middleware({
         apiSpec: this.openApiPath,
         operationHandlers: path.join(__dirname),
         fileUploader: { dest: config.FILE_UPLOAD_PATH },
+        validateSecurity: {
+          handlers: {
+            bearerAuth: async (req) => {
+              const authHeader = req.headers.authorization || req.headers.Authorization;
+              const match = typeof authHeader === 'string' && authHeader.match(/^Bearer\s+(.+)$/i);
+              if (!match) {
+                const err = new Error('Se requiere un token Bearer de autenticación.');
+                err.status = 401;
+                throw err;
+              }
+              try {
+                const decoded = jwt.verify(match[1], config.JWT_SECRET);
+                req.user = decoded;
+                return true;
+              } catch (_e) {
+                const err = new Error('El token JWT no es válido o ha expirado.');
+                err.status = 401;
+                throw err;
+              }
+            },
+          },
+        },
       }),
     );
-  }
-
-  launch() {
     // eslint-disable-next-line no-unused-vars
     this.app.use((err, req, res, next) => {
       // format errors
@@ -64,8 +86,10 @@ class ExpressServer {
         errors: err.errors || '',
       });
     });
+  }
 
-    http.createServer(this.app).listen(this.port);
+  launch() {
+    this.server = http.createServer(this.app).listen(this.port);
     console.log(`Listening on port ${this.port}`);
   }
 

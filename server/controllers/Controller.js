@@ -41,19 +41,23 @@ class Controller {
   * @returns {string}
   */
   static collectFile(request, fieldName) {
-    let uploadedFileName = '';
     if (request.files && request.files.length > 0) {
       const fileObject = request.files.find((file) => file.fieldname === fieldName);
       if (fileObject) {
-        const fileArray = fileObject.originalname.split('.');
-        const extension = fileArray.pop();
-        fileArray.push(`_${Date.now()}`);
-        uploadedFileName = `${fileArray.join('')}.${extension}`;
-        fs.renameSync(path.join(config.FILE_UPLOAD_PATH, fileObject.filename),
-          path.join(config.FILE_UPLOAD_PATH, uploadedFileName));
+        const originalname = path.basename(fileObject.originalname || 'archivo');
+        const parsed = path.parse(originalname);
+        const safeName = parsed.name.replace(/[^a-zA-Z0-9._-]/g, '_') || 'archivo';
+        const uploadedFileName = `${safeName}_${Date.now()}${parsed.ext}`;
+        const targetPath = path.join(config.FILE_UPLOAD_PATH, uploadedFileName);
+        fs.renameSync(path.join(config.FILE_UPLOAD_PATH, fileObject.filename), targetPath);
+        return {
+          originalname,
+          filename: uploadedFileName,
+          path: targetPath,
+        };
       }
     }
-    return uploadedFileName;
+    return null;
   }
 
   static getRequestBodyName(request) {
@@ -65,38 +69,53 @@ class Controller {
     if (refObjectPath !== undefined && refObjectPath.length > 0) {
       return (refObjectPath.substr(refObjectPath.lastIndexOf('/') + 1));
     }
+    const { operationId } = request.openapi.schema;
+    if (operationId) {
+      return `${operationId}Request`;
+    }
     return 'body';
   }
 
   static collectRequestParams(request) {
-    const requestParams = {};
-    if (request.openapi.schema.requestBody !== null) {
+    const requestParams = {
+      user: request.user || null,
+    };
+    const setParam = (name, value) => {
+      requestParams[name] = value;
+      const underscoreAlias = name.replace(/_/g, 'Underscore');
+      if (underscoreAlias !== name) {
+        requestParams[underscoreAlias] = value;
+      }
+    };
+
+    if (request.openapi && request.openapi.schema && request.openapi.schema.requestBody) {
       const { content } = request.openapi.schema.requestBody;
       if (content['application/json'] !== undefined) {
         const requestBodyName = camelCase(this.getRequestBodyName(request));
         requestParams[requestBodyName] = request.body;
+        requestParams.body = request.body;
       } else if (content['multipart/form-data'] !== undefined) {
         Object.keys(content['multipart/form-data'].schema.properties).forEach(
           (property) => {
             const propertyObject = content['multipart/form-data'].schema.properties[property];
             if (propertyObject.format !== undefined && propertyObject.format === 'binary') {
-              requestParams[property] = this.collectFile(request, property);
+              setParam(property, this.collectFile(request, property));
             } else {
-              requestParams[property] = request.body[property];
+              setParam(property, request.body[property]);
             }
           },
         );
       }
     }
 
-    if (request.openapi.schema.parameters !== undefined) {
+    if (request.openapi && request.openapi.schema && request.openapi.schema.parameters !== undefined) {
       request.openapi.schema.parameters.forEach((param) => {
         if (param.in === 'path') {
-          requestParams[param.name] = request.openapi.pathParams[param.name];
+          setParam(param.name, request.openapi.pathParams[param.name]);
         } else if (param.in === 'query') {
-          requestParams[param.name] = request.query[param.name];
+          setParam(param.name, request.query[param.name]);
         } else if (param.in === 'header') {
-          requestParams[param.name] = request.headers[param.name];
+          setParam(param.name, request.headers[param.name]);
         }
       });
     }

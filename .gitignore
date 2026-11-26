@@ -1,2 +1,9 @@
 # Dependencias
 node_modules/
+
+# Variables de entorno, logs y archivos subidos
+.env
+server/.env
+*.log
+server/uploaded_files/*
+!server/uploaded_files/.gitkeep
